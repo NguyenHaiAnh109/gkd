@@ -1,0 +1,12 @@
+# Chạy trên cloud Modal (chỉ cần dòng này trên máy cá nhân nếu chỉ chạy qua Modal)
+modal>=1.0.0
+
+# Thư viện ML, đo ROUGE & vẽ biểu đồ (dùng trong container Modal, Kaggle hoặc chạy local)
+torch>=2.2.0
+transformers>=4.40.0
+datasets>=2.18.0
+accelerate>=0.28.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+rouge-score>=0.1.2
+matplotlib>=3.8.0

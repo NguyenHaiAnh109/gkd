@@ -1,0 +1,15 @@
+Model / Method,Lambda,Divergence,Data Fraction,Train Samples,Steps,Test Accuracy (%),Time (s)
+Teacher (Flan-T5-Large SFT),-,CE,100%,7473,800,10.01,3034.8
+Student gốc (Flan-T5-Small SFT),-,CE,100%,7473,800,1.82,397.7
+supervised_kd,0.0,forward_kl,10%,747,800,2.58,851.0
+gkd_mixed,0.5,forward_kl,10%,747,800,2.27,2742.0
+gkd_on_policy,1.0,forward_kl,10%,747,800,2.81,4707.7
+supervised_kd,0.0,forward_kl,25%,1868,800,2.96,879.8
+gkd_mixed,0.5,forward_kl,25%,1868,800,3.11,2914.6
+gkd_on_policy,1.0,forward_kl,25%,1868,800,2.73,4796.6
+supervised_kd,0.0,forward_kl,50%,3736,800,2.5,881.2
+gkd_mixed,0.5,forward_kl,50%,3736,800,2.88,2727.9
+gkd_on_policy,1.0,forward_kl,50%,3736,800,2.81,4925.5
+supervised_kd,0.0,forward_kl,100%,7473,800,3.11,884.9
+gkd_mixed,0.5,forward_kl,100%,7473,800,2.88,2756.1
+gkd_on_policy,1.0,forward_kl,100%,7473,800,2.65,4794.3
