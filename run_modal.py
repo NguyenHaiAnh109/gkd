@@ -1,12 +1,13 @@
 """
-Chạy tái lập GKD trên bài toán XSum bằng Modal (chạy song song nhiều GPU A10G).
+Chạy tái lập GKD trên bài toán XSum bằng Modal (GPU L4 có bf16 gốc, tiết kiệm & chạy song song).
 
-  - Tái lập Hình 3 (Data Efficiency) của paper trên cặp Flan-T5-Large (780M) -> Flan-T5-Small (77M).
-  - Tự động cache cả SFT và từng job Distillation lên Modal Volume (rớt mạng chạy lại không mất công).
+  - Mặc định dùng Teacher đã fine-tune sẵn trên XSum (`spacemanidol/flan-t5-large-6-4-xsum`),
+    bỏ qua bước SFT Teacher -> cực nhanh & tiết kiệm credit (~$1–$1.5 cho bản đầy đủ!).
+  - Tự động cache cả Student SFT và từng job Distillation lên Modal Volume.
   - Xuất toàn bộ biểu đồ PNG + bảng số liệu vào thư mục cục bộ `./result/`.
 
 Cách chạy:
-  modal run run_modal.py --quick     # Chạy thử nhanh (~3-4 phút)
+  modal run run_modal.py --quick     # Chạy thử nhanh (~2-3 phút)
   modal run run_modal.py             # Chạy đầy đủ (0.5%, 5%, 25%, 100% dữ liệu XSum)
 """
 
@@ -50,7 +51,7 @@ image = (
     .env(
         {
             "HF_HUB_CACHE": f"{VOL_PATH}/hf_hub_cache",
-            "HF_DATASETS_CACHE": "/tmp/hf_datasets",  # Đặt ở /tmp để không giữ open file trên Volume
+            "HF_DATASETS_CACHE": "/tmp/hf_datasets",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         }
     )
@@ -64,7 +65,28 @@ volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 # 2. CÁC TÁC VỤ CHẠY TRÊN CLOUD MODAL
 # ==============================================================================
 
-@app.function(image=image, gpu=GPU_TYPE, volumes={VOL_PATH: volume}, timeout=60 * 60 * 2)
+@app.function(image=image, gpu=GPU_TYPE, volumes={VOL_PATH: volume}, timeout=60 * 60)
+def eval_teacher_job(
+    teacher_model_name: str,
+    eval_samples: int,
+    force_reval: bool = False,
+) -> dict:
+    from gkd.trainer import evaluate_pretrained_teacher
+
+    slug = teacher_model_name.replace("/", "_")
+    cache_path = Path(VOL_PATH) / "teacher_eval" / f"{slug}_eval{eval_samples}.json"
+    meta = evaluate_pretrained_teacher(
+        teacher_model_name=teacher_model_name,
+        student_model_name=STUDENT_NAME,
+        eval_samples=eval_samples,
+        cache_path=cache_path,
+        force_reval=force_reval,
+    )
+    volume.commit()
+    return meta
+
+
+@app.function(image=image, gpu=GPU_TYPE, volumes={VOL_PATH: volume}, timeout=60 * 60)
 def sft_job(
     model_name: str,
     save_subdir: str,
@@ -94,7 +116,7 @@ def sft_job(
 
 @app.function(image=image, gpu=GPU_TYPE, volumes={VOL_PATH: volume}, timeout=60 * 60 * 2)
 def distill_job(
-    teacher_subdir: str,
+    teacher_model_name: str,
     student_subdir: str,
     method_name: str,
     lambda_on_policy: float,
@@ -111,17 +133,16 @@ def distill_job(
 ) -> dict:
     from gkd.trainer import run_distillation
 
-    teacher_dir = Path(VOL_PATH) / "checkpoints" / teacher_subdir
     student_dir = Path(VOL_PATH) / "checkpoints" / student_subdir
-    # Chỉ reload nếu container chưa thấy checkpoint SFT (tránh lỗi open files khi Modal tái sử dụng container)
-    if not teacher_dir.exists() or not student_dir.exists():
+    if not student_dir.exists():
         volume.reload()
 
+    teacher_slug = teacher_model_name.replace("/", "_")
     cache_name = f"{method_name}_{divergence}_b{beta:g}_f{data_fraction:g}_s{steps}_t{teacher_temp:g}.json"
-    cache_path = Path(VOL_PATH) / "distill_cache" / teacher_subdir / cache_name
+    cache_path = Path(VOL_PATH) / "distill_cache" / f"{teacher_slug}_{student_subdir}" / cache_name
 
     result = run_distillation(
-        teacher_dir=teacher_dir,
+        teacher_source=teacher_model_name,
         student_dir=student_dir,
         method_name=method_name,
         lambda_on_policy=lambda_on_policy,
@@ -155,13 +176,14 @@ def plot_job(summary: dict) -> dict[str, bytes]:
 @app.local_entrypoint()
 def main(
     quick: bool = False,
+    teacher_model: str = TEACHER_NAME,
     fractions: str = DEFAULT_FRACTIONS,
     methods: str = DEFAULT_METHODS,
     divergence: str = "jsd",
     beta: float = 0.9,
     teacher_temp: float = 0.1,
-    sft_steps: int = 1500,
-    distill_steps: int = 1500,
+    sft_steps: int = 800,
+    distill_steps: int = 800,
     batch_size: int = 32,
     eval_samples: int = 1000,
     force_retrain: bool = False,
@@ -170,10 +192,10 @@ def main(
     if quick:
         fractions = "0.005,0.05,1.0"
         methods = "supervised_kd,gkd_on_policy"
-        sft_steps = 300
-        distill_steps = 300
+        sft_steps = 250
+        distill_steps = 250
         eval_samples = 300
-        print(">>> CHẾ ĐỘ QUICK TEST XSum: sft_steps=300, distill_steps=300, eval_samples=300")
+        print(">>> CHẾ ĐỘ QUICK TEST XSum: sft_steps=250, distill_steps=250, eval_samples=300")
 
     frac_list = [float(x.strip()) for x in fractions.split(",") if x.strip()]
     method_configs = [
@@ -182,20 +204,14 @@ def main(
         if m.strip()
     ]
 
-    # BƯỚC 1: SFT warm-start Teacher (780M) & Student (77M) song song
-    print("\n=== BƯỚC 1/3: SFT Warm-start trên XSum (Flan-T5-Large & Flan-T5-Small) ===")
-    teacher_subdir = f"xsum_flan_t5_large_sft_{sft_steps}"
+    # BƯỚC 1: Đánh giá Teacher fine-tune sẵn & SFT Student (77M) SONG SONG
+    print(f"\n=== BƯỚC 1/3: Đánh giá Teacher sẵn ({teacher_model}) & SFT Student ({STUDENT_NAME}) ===")
     student_subdir = f"xsum_flan_t5_small_sft_{sft_steps}"
 
-    teacher_call = sft_job.spawn(
-        model_name=TEACHER_NAME,
-        save_subdir=teacher_subdir,
-        steps=sft_steps,
-        batch_size=batch_size,
-        micro_batch_size=min(8, batch_size),
-        lr=3e-4,
+    teacher_call = eval_teacher_job.spawn(
+        teacher_model_name=teacher_model,
         eval_samples=eval_samples,
-        force_retrain=force_retrain,
+        force_reval=force_retrain,
     )
     student_call = sft_job.spawn(
         model_name=STUDENT_NAME,
@@ -209,14 +225,14 @@ def main(
     )
     teacher_res = teacher_call.get()
     student_res = student_call.get()
-    print(f"  -> Teacher (Large SFT): R2_temp={teacher_res['rouge2_sampling']:.2f}, R2_greedy={teacher_res['rouge2_greedy']:.2f}")
-    print(f"  -> Student (Small SFT): R2_temp={student_res['rouge2_sampling']:.2f}, R2_greedy={student_res['rouge2_greedy']:.2f}")
+    print(f"  -> Teacher (Pre-FT XSum): R2_temp={teacher_res['rouge2_sampling']:.2f}, R2_greedy={teacher_res['rouge2_greedy']:.2f}")
+    print(f"  -> Student (Small SFT)  : R2_temp={student_res['rouge2_sampling']:.2f}, R2_greedy={student_res['rouge2_greedy']:.2f}")
 
     # BƯỚC 2: Chạy Distillation song song qua các mức dữ liệu & phương pháp
     print(f"\n=== BƯỚC 2/3: Distillation ({[c['method'] for c in method_configs]}) x Data ({frac_list}) ===")
     calls = [
         distill_job.spawn(
-            teacher_subdir=teacher_subdir,
+            teacher_model_name=teacher_model,
             student_subdir=student_subdir,
             method_name=cfg["method"],
             lambda_on_policy=cfg["lambda_on_policy"],
@@ -242,7 +258,8 @@ def main(
     summary = {
         "config": {
             "platform": "modal",
-            "teacher": TEACHER_NAME,
+            "gpu": GPU_TYPE,
+            "teacher": teacher_model,
             "student": STUDENT_NAME,
             "dataset": "EdinburghNLP/xsum",
             "gkd_divergence": divergence,

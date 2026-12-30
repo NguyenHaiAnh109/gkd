@@ -214,7 +214,86 @@ def evaluate_xsum(
 
 
 # ==============================================================================
-# 3. GIAI ĐOẠN 1: SFT WARM-START (TEACHER & STUDENT TRÊN XSUM)
+# 3. GIAI ĐOẠN 1A: ĐÁNH GIÁ TEACHER ĐÃ FINE-TUNE SẴN (KHÔNG CẦN TRAIN LẠI!)
+# ==============================================================================
+
+def evaluate_pretrained_teacher(
+    teacher_model_name: str,
+    student_model_name: str,
+    eval_samples: int,
+    cache_path: Path | None = None,
+    device: str = "cuda",
+    precision: str = "auto",
+    seed: int = 42,
+    force_reval: bool = False,
+) -> dict:
+    """
+    Tải Teacher đã fine-tune sẵn trên XSum từ Hugging Face, kiểm tra khớp 100% tokenizer với Student,
+    và đo ROUGE-2 làm đường mốc ngang (tiết kiệm ~10 tiếng SFT Teacher trên Kaggle T4).
+    """
+    import torch
+    from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+    if device.startswith("cuda"):
+        torch.cuda.set_device(device)
+
+    _, val_items = load_xsum_splits(seed=seed, eval_samples=eval_samples)
+
+    if cache_path is not None and cache_path.exists() and not force_reval:
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        if cached.get("model_name") == teacher_model_name and cached.get("eval_count") == len(val_items):
+            print(
+                f"[CACHE] Dùng lại mốc Teacher ({teacher_model_name}) | "
+                f"ROUGE-2 (Temp)={cached['rouge2_sampling']:.2f}, (Greedy)={cached['rouge2_greedy']:.2f}"
+            )
+            return cached
+
+    t0 = time.time()
+    _, teacher_dtype = get_autocast_context(device, precision)
+    prec_label = "bf16" if teacher_dtype == torch.bfloat16 else "fp32"
+    print(f"[TEACHER] Tải & đánh giá Teacher fine-tune sẵn: {teacher_model_name} trên {device} ({prec_label})...")
+
+    teacher_tok = AutoTokenizer.from_pretrained(teacher_model_name)
+    student_tok = AutoTokenizer.from_pretrained(student_model_name)
+    # Kiểm tra điều kiện bắt buộc của GKD: Teacher và Student phải chung 100% bảng từ vựng
+    if teacher_tok.get_vocab() != student_tok.get_vocab():
+        raise ValueError(
+            f"Tokenizer không khớp giữa Teacher ({teacher_model_name}) và Student ({student_model_name})! "
+            "GKD yêu cầu Teacher & Student dùng chung tokenizer."
+        )
+
+    teacher = AutoModelForSeq2SeqLM.from_pretrained(teacher_model_name).to(device=device, dtype=teacher_dtype)
+    teacher.eval()
+
+    metrics, samples = evaluate_xsum(teacher, teacher_tok, val_items, device=device, precision=precision)
+    elapsed = round(time.time() - t0, 1)
+    print(
+        f"[TEACHER DONE] {teacher_model_name} | "
+        f"ROUGE-2 (Temp)={metrics['rouge2_sampling']:.2f}, (Greedy)={metrics['rouge2_greedy']:.2f} | Time={elapsed}s"
+    )
+
+    del teacher
+    if device.startswith("cuda"):
+        torch.cuda.empty_cache()
+
+    meta = {
+        "name": f"pretrained:{teacher_model_name}",
+        "model_name": teacher_model_name,
+        "steps": 0,  # Đã fine-tune sẵn từ Hugging Face
+        "eval_count": len(val_items),
+        **metrics,
+        "elapsed_sec": elapsed,
+        "loss_history": [],
+        "samples": samples,
+    }
+    if cache_path is not None:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
+
+
+# ==============================================================================
+# 4. GIAI ĐOẠN 1B: SFT WARM-START CHO STUDENT (HOẶC TEACHER NẾU CẦN)
 # ==============================================================================
 
 def run_sft(
@@ -347,11 +426,11 @@ def run_sft(
 
 
 # ==============================================================================
-# 4. GIAI ĐOẠN 2: VÒNG LẶP CHÍNH GKD (ALGORITHM 1) TRÊN XSUM
+# 5. GIAI ĐOẠN 2: VÒNG LẶP CHÍNH GKD (ALGORITHM 1) TRÊN XSUM
 # ==============================================================================
 
 def run_distillation(
-    teacher_dir: Path,
+    teacher_source: str | Path,
     student_dir: Path,
     method_name: str,
     lambda_on_policy: float,
@@ -411,13 +490,17 @@ def run_distillation(
 
     tokenizer = AutoTokenizer.from_pretrained(student_dir)
 
-    # Teacher đóng băng hoàn toàn (không tính gradient); Student ở fp32 để cập nhật ổn định
-    teacher = AutoModelForSeq2SeqLM.from_pretrained(teacher_dir).to(device=device, dtype=teacher_dtype)
+    # Teacher đóng băng hoàn toàn (hỗ trợ cả model ID trên HuggingFace hoặc checkpoint local)
+    teacher = AutoModelForSeq2SeqLM.from_pretrained(teacher_source).to(device=device, dtype=teacher_dtype)
     teacher.eval()
     for p in teacher.parameters():
         p.requires_grad = False
 
     student = AutoModelForSeq2SeqLM.from_pretrained(student_dir).to(device)
+    if teacher.config.vocab_size != student.config.vocab_size:
+        raise ValueError(
+            f"Vocab size không khớp: Teacher={teacher.config.vocab_size}, Student={student.config.vocab_size}"
+        )
     student.config.use_cache = True
     student.train()
 

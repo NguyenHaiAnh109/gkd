@@ -62,7 +62,7 @@ def render_plots_bytes(summary: dict) -> dict[str, bytes]:
             for x, y in zip(xs, ys):
                 ax.annotate(f"{y:.1f}", (x, y), textcoords="offset points", xytext=(0, 7), ha="center", fontsize=8.5, fontweight="bold", color=style["color"])
 
-        ax.axhline(t_res[metric_key], color="#2E7D32", linestyle="--", linewidth=1.7, label=f"Teacher: Flan-T5-Large ({t_res[metric_key]:.1f})")
+        ax.axhline(t_res[metric_key], color="#2E7D32", linestyle="--", linewidth=1.7, label=f"Teacher: Flan-T5-Large XSum ({t_res[metric_key]:.1f})")
         ax.axhline(s_res[metric_key], color="#666666", linestyle=":", linewidth=1.7, label=f"Student gốc: Flan-T5-Small ({s_res[metric_key]:.1f})")
 
         ax.set_title(title, fontsize=11.2, fontweight="bold", pad=10)
@@ -85,7 +85,7 @@ def render_plots_bytes(summary: dict) -> dict[str, bytes]:
     # Biểu đồ 2: So sánh cột (ROUGE-2 Temp Sampling — đúng tiêu chuẩn Hình 3)
     # ------------------------------------------------------------------
     fig, ax = plt.subplots(figsize=(11, 5.2), dpi=160)
-    bar_labels = ["Teacher\n(Large SFT)", "Student gốc\n(Small SFT)"]
+    bar_labels = ["Teacher\n(Large XSum)", "Student gốc\n(Small SFT)"]
     bar_values = [t_res["rouge2_sampling"], s_res["rouge2_sampling"]]
     bar_colors = ["#2E7D32", "#888888"]
 
@@ -164,8 +164,9 @@ def save_local_results(summary: dict, plots: dict[str, bytes], result_dir: Path)
             "Steps", "ROUGE-2 (Temp γ=1)", "ROUGE-2 (Greedy)", "ROUGE-1 (Temp)", "ROUGE-L (Temp)", "Time (s)",
         ])
         t_res, s_res = summary["teacher_sft"], summary["student_sft"]
+        t_label = "Teacher (Pre-finetuned XSum)" if t_res.get("steps", 0) == 0 else "Teacher (Flan-T5-Large SFT)"
         writer.writerow([
-            "Teacher (Flan-T5-Large SFT)", "-", "CE", "100%", 204045, t_res["steps"],
+            t_label, "-", "Pretrained" if t_res.get("steps", 0) == 0 else "CE", "100%", 204045, t_res["steps"],
             t_res["rouge2_sampling"], t_res["rouge2_greedy"], t_res["rouge1_sampling"], t_res["rougeL_sampling"], t_res["elapsed_sec"],
         ])
         writer.writerow([
@@ -217,7 +218,8 @@ def print_summary_table(summary: dict, result_dir: Path) -> None:
     print("\n" + "=" * 86)
     print(f"{'Phương pháp':<22} | {'Dữ liệu':<8} | {'λ':<4} | {'Div':<10} | {'R2 (Temp γ=1)':>13} | {'R2 (Greedy)':>11}")
     print("-" * 86)
-    print(f"{'Teacher (Large SFT)':<22} | {'100%':<8} | {'-':<4} | {'CE':<10} | {t_res['rouge2_sampling']:>13.2f} | {t_res['rouge2_greedy']:>11.2f}")
+    t_mode = "Pre-FT" if t_res.get("steps", 0) == 0 else "CE"
+    print(f"{'Teacher (Large XSum)':<22} | {'100%':<8} | {'-':<4} | {t_mode:<10} | {t_res['rouge2_sampling']:>13.2f} | {t_res['rouge2_greedy']:>11.2f}")
     print(f"{'Student (Small SFT)':<22} | {'100%':<8} | {'-':<4} | {'CE':<10} | {s_res['rouge2_sampling']:>13.2f} | {s_res['rouge2_greedy']:>11.2f}")
     print("-" * 86)
     for r in summary["distillation_runs"]:

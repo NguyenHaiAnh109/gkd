@@ -1,5 +1,5 @@
 """
-Cấu hình mặc định bám sát bài toán XSum (Mục 4.1, Hình 3 & Bảng A.1 của paper GKD — ICLR 2024).
+Cấu hình mặc định cho bài toán XSum (Mục 4.1, Hình 3 & Bảng A.1 của paper GKD — ICLR 2024).
 
 Tất cả hằng số quan trọng đều gom tại đây để bạn dễ kiểm tra và điều chỉnh.
 """
@@ -8,22 +8,25 @@ APP_NAME = "gkd-flan-t5-xsum"
 VOLUME_NAME = "gkd-flan-t5-xsum-vol"
 VOL_PATH = "/vol"
 
-# Cặp Teacher – Student (chung tokenizer Flan-T5, tỷ lệ kích thước ~10x)
-TEACHER_NAME = "google/flan-t5-large"  # 780M params
-STUDENT_NAME = "google/flan-t5-small"  # 77M params
+# Teacher đã fine-tune sẵn trên XSum (từ google/flan-t5-large, chung tokenizer 32,128 với Flan-T5-Small)
+# -> Bỏ qua hoàn toàn ~10 tiếng SFT Teacher trên Kaggle T4!
+TEACHER_NAME = "spacemanidol/flan-t5-large-6-4-xsum"  # 783M params, đã fine-tune XSum
+STUDENT_NAME = "google/flan-t5-small"                 # 77M params
 
-# GPU mặc định trên Modal (A10G: 24GB VRAM, có bf16 gốc)
-GPU_TYPE = "A10G"
+# GPU mặc định trên Modal (L4 có bf16 gốc và tiết kiệm hơn A10G)
+GPU_TYPE = "L4"
 
-# Độ dài chuỗi XSum (Bảng A.1 dùng max_output_len = 64; max_input_len = 512 cân bằng tốc độ & VRAM Kaggle/Modal)
-MAX_INPUT_LEN = 512
+# Độ dài chuỗi XSum:
+#   - MAX_INPUT_LEN = 384: giữ trọn phần nội dung chính bài báo BBC XSum, nhanh hơn ~40% so với 512 trên Kaggle T4
+#   - MAX_OUTPUT_LEN = 64: đúng nguyên bản Bảng A.1 của paper
+MAX_INPUT_LEN = 384
 MAX_OUTPUT_LEN = 64
 
 # Tỷ lệ dữ liệu mặc định khớp Hình 3 của paper: 0.5% (~1K), 5% (~10K), 25% (~50K), 100% (~204K)
 DEFAULT_FRACTIONS = "0.005,0.05,0.25,1.0"
 
-# Các phương pháp hỗ trợ (khớp Hình 3 của paper):
-#   - fixed_divergence != None -> luôn cố định divergence đó (ví dụ Supervised KD luôn là Forward KL theo Eq. 3)
+# Các phương pháp so sánh (khớp Hình 3 của paper):
+#   - fixed_divergence != None -> luôn cố định divergence đó (Supervised KD luôn dùng Forward KL theo Eq. 3)
 #   - fixed_divergence == None -> dùng divergence GKD người dùng chọn (mặc định JSD(0.9) theo Hình 2 & 3)
 METHOD_SPECS = {
     "supervised_kd":  {"lambda": 0.0, "fixed_divergence": "forward_kl", "desc": "Supervised KD (λ=0, Forward KL — Eq. 3)"},
