@@ -10,9 +10,9 @@ Thiết kế gọn nhẹ & an toàn tuyệt đối trong giới hạn 12 tiếng
   4. Tự động chọn `fp32 + Adafactor` trên T4/P100 (tránh lỗi NaN của T5 trên fp16),
      có cache từng job trong `work_dir` và xuất toàn bộ biểu đồ + CSV vào `/kaggle/working/result/`.
 
-Tổng thời gian ước tính trên Kaggle GPU T4 x2:
+Tổng thời gian ước tính trên Kaggle GPU T4 x2 (đo từ tốc độ thực tế trên T4):
   - `--quick`: ~20–25 phút
-  - Mặc định (đầy đủ 4 mức 0.5%, 5%, 25%, 100% × 3 phương pháp): ~3 – 4.5 tiếng (dư sức dưới hạn mức 12h!)
+  - Mặc định Trường hợp 2 (`sft_steps=1800`, `distill_steps=1000`, 12 job): ~7 – 7.5 tiếng (dư ~4.5h dưới mốc 12h!)
 
 Cách chạy trong Kaggle Notebook:
   !pip install -q rouge-score
@@ -159,8 +159,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--divergence", type=str, default="jsd", choices=["forward_kl", "reverse_kl", "jsd"])
     parser.add_argument("--beta", type=float, default=0.9, help="Hệ số beta cho JSD(beta).")
     parser.add_argument("--teacher-temp", type=float, default=0.1, help="Softmax temperature của Teacher.")
-    parser.add_argument("--sft-steps", type=int, default=600, help="Số bước SFT warm-start cho Student (77M).")
-    parser.add_argument("--distill-steps", type=int, default=500, help="Số bước Distillation cho mỗi cấu hình.")
+    parser.add_argument("--sft-steps", type=int, default=1800, help="Số bước SFT warm-start cho Student (77M).")
+    parser.add_argument("--distill-steps", type=int, default=1000, help="Số bước Distillation cho mỗi cấu hình.")
     parser.add_argument("--batch-size", type=int, default=16, help="Effective batch size (16 tối ưu tốc độ trên T4).")
     parser.add_argument("--eval-samples", type=int, default=500, help="Số mẫu XSum validation đánh giá ROUGE.")
     parser.add_argument("--precision", type=str, default="auto", choices=["auto", "bf16", "fp32"])
@@ -226,7 +226,7 @@ def main():
                 "steps": args.sft_steps,
                 "batch_size": max(32, args.batch_size),
                 "micro_batch_size": min(16, max(32, args.batch_size)),
-                "lr": 5e-4,
+                "lr": 1e-3,  # Đúng Phụ lục A.3 của paper cho T5-Small trên XSum
                 "eval_samples": args.eval_samples,
                 "precision": args.precision,
                 "force_retrain": args.force_retrain,
@@ -258,7 +258,7 @@ def main():
                     "steps": args.distill_steps,
                     "batch_size": args.batch_size,
                     "micro_batch_size": min(8, args.batch_size),
-                    "lr": 5e-4,
+                    "lr": cfg["lr"],  # 1e-3 cho FKL/JSD, 3e-4 cho Reverse KL (Phụ lục A.3)
                     "eval_samples": args.eval_samples,
                     "cache_path": cache_dir / cache_name,
                     "precision": args.precision,

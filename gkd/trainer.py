@@ -21,7 +21,7 @@ import random
 import time
 from pathlib import Path
 
-from gkd.config import MAX_INPUT_LEN, MAX_OUTPUT_LEN
+from gkd.config import MAX_INPUT_LEN, MAX_OUTPUT_LEN, XSUM_DROPOUT_RATE
 from gkd.data import load_xsum_splits
 from gkd.loss import compute_gkd_loss, shift_tokens_right
 
@@ -339,7 +339,8 @@ def run_sft(
     print(f"[SFT] {model_name} trên {device} ({prec_label}, {optimizer_name}) | steps={steps}, bs={batch_size} ({micro_batch_size}x{grad_accum}), lr={lr}")
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForSeq2SeqLM.from_pretrained(model_name).to(device)
+    # Đặt dropout_rate = 0.0 đúng theo Bảng A.1 (XSum) của paper để hội tụ mượt hơn cho mô hình nhỏ
+    model = AutoModelForSeq2SeqLM.from_pretrained(model_name, dropout_rate=XSUM_DROPOUT_RATE).to(device)
     model.config.use_cache = False
     model.gradient_checkpointing_enable()
     model.train()
@@ -383,7 +384,10 @@ def run_sft(
             loss.backward()
             step_loss += float(loss.item())
 
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        # Khuyến nghị chuẩn của HuggingFace/T5: Adafactor đã tự clip qua clip_threshold=1.0,
+        # chỉ dùng clip_grad_norm_ ngoài khi chạy AdamW.
+        if optimizer_name != "adafactor":
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
         scheduler.step()
 
@@ -496,7 +500,7 @@ def run_distillation(
     for p in teacher.parameters():
         p.requires_grad = False
 
-    student = AutoModelForSeq2SeqLM.from_pretrained(student_dir).to(device)
+    student = AutoModelForSeq2SeqLM.from_pretrained(student_dir, dropout_rate=XSUM_DROPOUT_RATE).to(device)
     if teacher.config.vocab_size != student.config.vocab_size:
         raise ValueError(
             f"Vocab size không khớp: Teacher={teacher.config.vocab_size}, Student={student.config.vocab_size}"
@@ -589,12 +593,14 @@ def run_distillation(
                 divergence=divergence,
                 beta=beta,
                 teacher_temp=teacher_temp,
+                normalize_jsd=True,
             ) * chunk_weight
 
             chunk_loss.backward()
             step_loss += float(chunk_loss.item())
 
-        torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)
+        if optimizer_name != "adafactor":
+            torch.nn.utils.clip_grad_norm_(student.parameters(), 1.0)
         optimizer.step()
         scheduler.step()
 

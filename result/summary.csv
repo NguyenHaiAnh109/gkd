@@ -1,15 +1,15 @@
-Model / Method,Lambda,Divergence,Data Fraction,Train Samples,Steps,Test Accuracy (%),Time (s)
-Teacher (Flan-T5-Large SFT),-,CE,100%,7473,800,10.01,3034.8
-Student gốc (Flan-T5-Small SFT),-,CE,100%,7473,800,1.82,397.7
-supervised_kd,0.0,forward_kl,10%,747,800,2.58,851.0
-gkd_mixed,0.5,forward_kl,10%,747,800,2.27,2742.0
-gkd_on_policy,1.0,forward_kl,10%,747,800,2.81,4707.7
-supervised_kd,0.0,forward_kl,25%,1868,800,2.96,879.8
-gkd_mixed,0.5,forward_kl,25%,1868,800,3.11,2914.6
-gkd_on_policy,1.0,forward_kl,25%,1868,800,2.73,4796.6
-supervised_kd,0.0,forward_kl,50%,3736,800,2.5,881.2
-gkd_mixed,0.5,forward_kl,50%,3736,800,2.88,2727.9
-gkd_on_policy,1.0,forward_kl,50%,3736,800,2.81,4925.5
-supervised_kd,0.0,forward_kl,100%,7473,800,3.11,884.9
-gkd_mixed,0.5,forward_kl,100%,7473,800,2.88,2756.1
-gkd_on_policy,1.0,forward_kl,100%,7473,800,2.65,4794.3
+Model / Method,Lambda,Divergence,Data Fraction,Train Samples,Steps,ROUGE-2 (Temp γ=1),ROUGE-2 (Greedy),ROUGE-1 (Temp),ROUGE-L (Temp),Time (s)
+Teacher (Pre-finetuned XSum),-,Pretrained,100%,204045,0,13.43,19.39,35.81,28.55,258.1
+Student gốc (Flan-T5-Small SFT),-,CE,100%,204045,600,5.29,9.35,25.17,19.2,1138.7
+gkd_supervised,0.0,jsd(0.9),0.5%,1020,500,8.68,8.93,29.55,23.35,1637.6
+supervised_kd,0.0,forward_kl,0.5%,1020,500,8.08,8.81,29.6,22.9,1614.7
+gkd_on_policy,1.0,jsd(0.9),0.5%,1020,500,8.54,9.37,30.43,23.71,2165.8
+gkd_supervised,0.0,jsd(0.9),5%,10202,500,8.82,9.16,30.47,23.96,1634.2
+supervised_kd,0.0,forward_kl,5%,10202,500,6.88,9.09,27.45,21.0,1627.7
+gkd_on_policy,1.0,jsd(0.9),5%,10202,500,8.36,8.38,30.31,23.49,2166.6
+gkd_supervised,0.0,jsd(0.9),25%,51011,500,9.07,9.25,30.78,24.25,1648.0
+supervised_kd,0.0,forward_kl,25%,51011,500,6.7,9.72,28.06,21.21,1627.4
+gkd_on_policy,1.0,jsd(0.9),25%,51011,500,8.4,8.71,29.81,23.02,2202.9
+gkd_supervised,0.0,jsd(0.9),100%,204045,500,9.48,9.49,30.71,24.21,1635.1
+supervised_kd,0.0,forward_kl,100%,204045,500,7.44,9.98,28.0,21.76,1642.1
+gkd_on_policy,1.0,jsd(0.9),100%,204045,500,8.89,8.85,30.45,23.72,2203.0

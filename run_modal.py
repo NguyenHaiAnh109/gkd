@@ -182,8 +182,8 @@ def main(
     divergence: str = "jsd",
     beta: float = 0.9,
     teacher_temp: float = 0.1,
-    sft_steps: int = 800,
-    distill_steps: int = 800,
+    sft_steps: int = 1800,
+    distill_steps: int = 1000,
     batch_size: int = 32,
     eval_samples: int = 1000,
     force_retrain: bool = False,
@@ -219,7 +219,7 @@ def main(
         steps=sft_steps,
         batch_size=batch_size,
         micro_batch_size=min(16, batch_size),
-        lr=5e-4,
+        lr=1e-3,
         eval_samples=eval_samples,
         force_retrain=force_retrain,
     )
@@ -243,7 +243,7 @@ def main(
             steps=distill_steps,
             batch_size=batch_size,
             micro_batch_size=min(16, batch_size),
-            lr=5e-4,
+            lr=cfg["lr"],
             eval_samples=eval_samples,
             force_retrain=force_retrain,
         )

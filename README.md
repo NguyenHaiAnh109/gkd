@@ -1,63 +1,62 @@
 # Tái lập GKD trên XSum (Flan-T5-Large XSum → Flan-T5-Small) — Kaggle & Modal
 
-Dự án tái lập **Generalized Knowledge Distillation (GKD)** từ bài báo *On-Policy Distillation of Language Models: Learning from Self-Generated Mistakes* (ICLR 2024), bám sát **Mục 4.1, Hình 3 (Data Efficiency) & Bảng A.1** trên bộ dữ liệu tóm tắt tin tức **XSum**.
+Dự án tái lập **Generalized Knowledge Distillation (GKD)** từ bài báo *On-Policy Distillation of Language Models: Learning from Self-Generated Mistakes* (ICLR 2024), bám sát **Mục 4.1, Hình 3, Bảng A.1 & Phụ lục A.3** trên bộ dữ liệu tóm tắt tin tức **XSum**.
 
 ## Cấu trúc thư mục
 
 ```text
 .
-├── run_kaggle.py       # Chạy miễn phí trên Kaggle GPU T4 x2 (~3–4.5 tiếng trọn bộ!)
-├── run_modal.py        # Chạy song song trên Modal GPU L4 (~15 phút)
+├── verify_logic.py     # Kiểm chứng toán học & logic GKD (chạy 1 giây trước khi train!)
+├── run_kaggle.py       # Chạy miễn phí trên Kaggle GPU T4 x2 (~7 tiếng trọn bộ nâng cao)
+├── run_modal.py        # Chạy song song trên Modal GPU L4
 ├── gkd/
-│   ├── config.py       # Hằng số mặc định (Teacher fine-tune sẵn, Student 77M, độ dài 384/64)
-│   ├── data.py         # Tải EdinburghNLP/xsum, thêm tiền tố "summarize: ", chia tập con lồng nhau
-│   ├── loss.py         # Toán học lõi GKD: shift_tokens_right + Forward KL / Reverse KL / JSD(β)
+│   ├── config.py       # Hằng số mặc định (Teacher fine-tune sẵn, dropout=0.0, LR theo Phụ lục A.3)
+│   ├── data.py         # Tải EdinburghNLP/xsum, tiền tố "summarize: ", tập con lồng nhau 0.5%–100%
+│   ├── loss.py         # Toán học lõi GKD: Forward KL, Reverse KL, JSD(β) chuẩn hóa theo Huszár (2015)
 │   ├── trainer.py      # PyTorch thuần: đánh giá Teacher sẵn, SFT Student, Algorithm 1 GKD & ROUGE Eval
-│   └── reporting.py    # Vẽ 3 biểu đồ PNG & xuất summary.csv / summary.json / sample_predictions.txt
-├── requirements.txt
-└── result/             # Thư mục xuất kết quả & biểu đồ sau khi chạy
+│   └── reporting.py    # Vẽ 5 biểu đồ so sánh trực quan & xuất summary.csv / summary.json / sample_predictions.txt
+└── result/             # Thư mục xuất kết quả & 5 biểu đồ sau khi chạy
 ```
 
-## Thiết lập thí nghiệm (tối ưu cho Kaggle T4 x2)
-- **Teacher (fine-tune sẵn trên XSum):** `spacemanidol/flan-t5-large-6-4-xsum` (783M, từ `google/flan-t5-large`, chung tokenizer 32.128 với Student) → **bỏ qua hoàn toàn ~10 tiếng SFT Teacher**, chỉ mất ~4 phút đánh giá mốc!
-- **Student:** `google/flan-t5-small` (77M) — SFT warm-start 600 steps (~18 phút trên T4).
-- **Optimizer:** `Adafactor` (đúng Phụ lục A.2 của paper) + `fp32` tự động trên T4 (không bao giờ lỗi `NaN` của T5 trên `fp16`).
-- **So sánh hiệu quả dữ liệu** trên các mức `0.5%` (~1K), `5%` (~10K), `25%` (~50K), `100%` (~204K):
-  1. **`supervised_kd`** (`λ = 0.0`, **Forward KL** — baseline Eq. 3)
-  2. **`gkd_supervised`** (`λ = 0.0`, **JSD(0.9)** — tách riêng hiệu ứng divergence mode-seeking)
-  3. **`gkd_on_policy`** (`λ = 1.0`, **JSD(0.9)** — student tự sinh chuỗi, không cần nhãn tóm tắt)
-- **Đánh giá đồng thời 2 chế độ:** **ROUGE-2 Temperature Sampling (`γ=1`, Hình 3)** và **ROUGE-2 Greedy (`Hình 1`)**.
+## Thiết lập thí nghiệm (nâng cấp sát Bảng A.1 & Hình 3)
+- **Teacher (fine-tune sẵn trên XSum):** `spacemanidol/flan-t5-large-6-4-xsum` (783M, Greedy ROUGE-2 ~19.4, chung tokenizer 32.128 với Student).
+- **Student:** `google/flan-t5-small` (77M) — SFT warm-start **1.800 steps**, `dropout_rate = 0.0`, `lr = 1e-3` (đúng Bảng A.1 & Phụ lục A.3).
+- **Optimizer:** `Adafactor` (đúng Phụ lục A.2, không clip grad norm ngoài xung đột với Adafactor) + `fp32` tự động trên T4.
+- **Distillation:** **1.000 steps** trên 4 mức dữ liệu `0.5%`, `5%`, `25%`, `100%` × 3 phương pháp (`supervised_kd`, `gkd_supervised`, `gkd_on_policy`), với `JSD(0.9)` được chuẩn hóa bởi `1 / min(β, 1-β)` để cùng thang đo loss/gradient với KL.
 
 ---
 
-## Cách chạy trên Kaggle Notebook (Miễn phí \$0, chọn Accelerator: **GPU T4 x2**)
+## Cách chạy trên Kaggle Notebook (Miễn phí \$0, chọn **Accelerator: GPU T4 x2**)
 
 ```python
-# Cell 1: Lấy code mới nhất & cài rouge-score
-!git clone https://github.com/<ten-user>/<ten-repo>.git
-%cd <ten-repo>
+# Cell 1: Lấy code mới nhất, cài rouge-score & kiểm chứng logic toán học (1 giây)
+!rm -rf /kaggle/working/gkd
+!git clone https://github.com/NguyenHaiAnh109/gkd.git /kaggle/working/gkd
+%cd /kaggle/working/gkd
 !pip install -q rouge-score
+!python verify_logic.py
 
-# Cell 2: Chạy đầy đủ (~3–4.5 tiếng trên 2× T4, dư sức dưới hạn mức 12h của Kaggle!)
-# Thêm `--work-dir /tmp/gkd_cache` nếu muốn tab Output chỉ chứa đúng thư mục result/ (~500 KB)
+# Cell 2: Chạy đầy đủ (~7 tiếng trên T4 x2, dưới hạn mức 12h của Kaggle)
 !python run_kaggle.py --work-dir /tmp/gkd_cache
 
-# Cell 3: Xem ngay bảng & 3 biểu đồ kết quả
+# Cell 3: Xem bảng số liệu & toàn bộ 5 biểu đồ so sánh
 from IPython.display import Image, display
 import pandas as pd
 
 display(pd.read_csv("/kaggle/working/result/summary.csv"))
-for img in ["data_scaling_rouge2.png", "rouge2_bar_comparison.png", "training_loss_curves.png"]:
+for img in [
+    "1_data_scaling_rouge2.png",
+    "2_improvement_over_student.png",
+    "3_sampling_vs_greedy_gap.png",
+    "4_rouge1_rouge2_rougel.png",
+    "5_training_loss_curves.png",
+]:
     display(Image(filename=f"/kaggle/working/result/{img}"))
 ```
 
-*(Đổi Teacher khác bất cứ lúc nào qua cờ `--teacher-model`, ví dụ `--teacher-model Slowin/flan-t5-large-finetuned-xsum`.)*
-
----
-
-## Cách chạy trên Modal (nếu muốn chạy siêu nhanh trên GPU L4)
-
-```bash
-modal run run_modal.py --quick --result-dir result_xsum
-modal run run_modal.py --result-dir result_xsum
-```
+## 5 biểu đồ tự động xuất vào `result/`
+1. `1_data_scaling_rouge2.png`: Đường cong Data Efficiency (Temp Sampling `γ=1` giống Hình 3 & Greedy giống Hình 1).
+2. `2_improvement_over_student.png`: Mức tăng trực tiếp `ΔROUGE-2` so với Student SFT gốc ở từng mức dữ liệu.
+3. `3_sampling_vs_greedy_gap.png`: So sánh Greedy vs Temp Sampling (`γ=1`) và khoảng sụt giảm `gap` — chứng minh hiệu ứng Mode-Seeking của `JSD(0.9)`.
+4. `4_rouge1_rouge2_rougel.png`: So sánh đồng thời `ROUGE-1`, `ROUGE-L`, `ROUGE-2` tại 0.5% vs 100% dữ liệu.
+5. `5_training_loss_curves.png`: Đường cong Training Loss đã chuẩn hóa cùng thang đo (kèm trung bình trượt).
